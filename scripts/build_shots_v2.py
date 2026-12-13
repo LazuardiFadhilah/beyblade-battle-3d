@@ -134,14 +134,14 @@ def eval_shot01(f):
     wob1 = (wob_a * math.sin(f * 0.45), wob_a * math.cos(f * 0.41))
     wob2 = (wob_a * math.cos(f * 0.43), wob_a * math.sin(f * 0.39))
 
-    # Gentle push-in from -Y rim (only 12 deg drift, rock solid)
+    # Gentle push-in from -Y rim (wide enough so both launch drops stay comfortably in 9:16)
     cam_az = lerp(-1.68, -1.46, smoothstep(t))
-    cam_dist = lerp(38.0, 31.0, smoothstep(t))
-    cam_z = lerp(17.5, 13.8, smoothstep(t))
+    cam_dist = lerp(44.5, 34.0, smoothstep(t))
+    cam_z = lerp(20.0, 14.8, smoothstep(t))
     shake = 0.35 * math.sin(f * 3.1) if 18 <= f <= 23 else 0.0
     cam_loc = Vector((cam_dist * math.cos(cam_az), cam_dist * math.sin(cam_az), cam_z + shake))
     mid = Vector((0.0, 0.0, 3.0))
-    return p1, p2, drop_z, drop_z, wob1, wob2, 1.65, 1.65, cam_loc, mid, 35.0, None, None
+    return p1, p2, drop_z, drop_z, wob1, wob2, 1.65, 1.65, cam_loc, mid, 32.0, None, None
 
 
 def eval_shot02(f):
