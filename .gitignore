@@ -4,6 +4,8 @@
 __pycache__/
 *.pyc
 50_render/frames/*.png
+50_render/frames_v2/*.png
+50_render/v2_preview_frames/*.png
 !50_render/frames/.gitkeep
 10_blades/*/turntable_frames/*.png
 40_shots/blocking_previews/*_f*.png
