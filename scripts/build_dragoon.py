@@ -38,10 +38,11 @@ def build_bit_chip():
     sc.collection.children.link(col)
 
     m_white = ts.get_or_create_toon_material("mat_toon_dragoon_white")
+    m_silver = ts.get_or_create_toon_material("mat_toon_silver_cool")
     m_chip = ts.get_or_create_textured_toon_material(
         "mat_toon_dragoon_bitchip",
         os.path.join(TEX_DIR, "T_Dragoon_BitChip.png"),
-        shadow_hex="#7D90BE", rim=0.18, spec=0.14
+        shadow_hex="#7D90BE", rim=0.22, spec=0.35
     )
 
     bm = bmesh.new()
@@ -64,8 +65,9 @@ def build_bit_chip():
         j = (i + 1) % segs
         bm.faces.new((ring_bot[i], ring_bot[j], ring_mid[j], ring_mid[i])).material_index = 0
         bm.faces.new((ring_mid[i], ring_mid[j], ring_top[j], ring_top[i])).material_index = 0
-        bm.faces.new((ring_top[i], ring_top[j], ring_in[j], ring_in[i])).material_index = 0
-        bm.faces.new((ring_in[i], ring_in[j], ring_rec[j], ring_rec[i])).material_index = 0
+        # Silver metallic inner bezel rim directly on single manifold mesh (zero z-fight!)
+        bm.faces.new((ring_top[i], ring_top[j], ring_in[j], ring_in[i])).material_index = 2
+        bm.faces.new((ring_in[i], ring_in[j], ring_rec[j], ring_rec[i])).material_index = 2
 
     c_bot = bm.verts.new((0, 0, z0))
     c_top = bm.verts.new((0, 0, z_rec))
@@ -78,7 +80,11 @@ def build_bit_chip():
     for sx in (-1.0, 1.0):
         bg.add_box(bm, sx * 0.85, 0.0, 2.13, 0.34, 0.34, 0.22, mat_idx=0)
 
-    ob = bg.finish_mesh_object("dragoon_bit_chip", bm, col, [m_white, m_chip], smooth=True, auto_uv=True)
+    for k in range(8):
+        a = k * math.pi / 4.0 + math.pi / 8.0
+        bg.add_box(bm, 0.86 * math.cos(a), 0.86 * math.sin(a), 2.12, 0.06, 0.06, 0.16, rot_z=a, mat_idx=0)
+
+    ob = bg.finish_mesh_object("dragoon_bit_chip", bm, col, [m_white, m_chip, m_silver], smooth=True, auto_uv=True)
 
     me = ob.data
     uv_layer = me.uv_layers.active.data
@@ -103,10 +109,11 @@ def build_attack_ring():
 
     m_white = ts.get_or_create_toon_material("mat_toon_dragoon_white")
     m_green = ts.get_or_create_toon_material("mat_toon_dragoon_green")
+    m_silver = ts.get_or_create_toon_material("mat_toon_silver_cool")
     m_decal = ts.get_or_create_textured_toon_material(
         "mat_toon_dragoon_wing_decal",
         os.path.join(TEX_DIR, "T_Dragoon_WingDecal.png"),
-        shadow_hex="#6B2442", rim=0.18, spec=0.16
+        shadow_hex="#6B2442", rim=0.22, spec=0.32
     )
 
     bm = bmesh.new()
@@ -197,7 +204,15 @@ def build_attack_ring():
         ]
         bg.add_prism_from_2d(bm, tri_pts, z_bot=1.90, z_top=2.12, bevel=0.02, mat_body=0, mat_top=1)
 
-    ob = bg.finish_mesh_object("dragoon_attack_ring", bm, col, [m_white, m_green, m_decal], smooth=True, auto_uv=True)
+        # 3f. Mechanical detailing: metallic collar pin + 3 stepped vent louvers (clear Z bounds)
+        a_pin = ang0 + math.radians(45.0)
+        bg.add_box(bm, 1.05 * math.cos(a_pin), 1.05 * math.sin(a_pin), 2.04, 0.11, 0.11, 0.20, rot_z=a_pin, mat_idx=3)
+        for lv in range(3):
+            a_lv = ang0 + math.radians(-8.0 - 8.0 * lv)
+            r_lv = 1.86 + 0.06 * lv
+            bg.add_box(bm, r_lv * math.cos(a_lv), r_lv * math.sin(a_lv), 1.94, 0.14, 0.05, 0.48, rot_z=a_lv + 0.3, mat_idx=0)
+
+    ob = bg.finish_mesh_object("dragoon_attack_ring", bm, col, [m_white, m_green, m_decal, m_silver], smooth=True, auto_uv=True)
 
     # Map ONLY top horizontal decal faces (normal.z > 0.7) so vertical bevels never get zero-area UVs!
     me = ob.data
@@ -231,10 +246,18 @@ def build_weight_disk():
     r_out, r_ch, r_in = 2.18, 2.08, 0.80  # r_in=0.80 sits within 0.02 cm of spin_gear (0.78)
     bg.add_annular_lathe(
         bm,
-        outer_rz=[(r_ch, 1.11), (r_out, 1.19), (r_out, 1.36), (r_ch, 1.43)],
+        outer_rz=[
+            (r_ch, 1.11), (r_out, 1.18), (r_out, 1.24), (2.11, 1.26),
+            (2.11, 1.30), (r_out, 1.32), (r_out, 1.37), (r_ch, 1.43),
+        ],
         inner_rz=[(r_in + 0.04, 1.43), (r_in, 1.39), (r_in, 1.15), (r_in + 0.04, 1.11)],
         segs=8, mat_idx=0, angle_offset=math.pi / 8.0
     )
+    # 8 machined corner bevel ribs + 8 weight-balance rivet lugs (at 22.5 deg offsets, avoiding 0/180 blade_base clips)
+    for k in range(8):
+        a = k * math.pi / 4.0 + math.pi / 8.0
+        bg.add_box(bm, 1.72 * math.cos(a), 1.72 * math.sin(a), 1.42, 0.32, 0.14, 0.14, rot_z=a, mat_idx=0)
+        bg.add_box(bm, 1.96 * math.cos(a), 1.96 * math.sin(a), 1.28, 0.14, 0.10, 0.14, rot_z=a, mat_idx=0)
 
     ob = bg.finish_mesh_object("dragoon_weight_disk", bm, col, [m_silver], smooth=True, auto_uv=True)
     ts.apply_global_outline(ob, 0.95)

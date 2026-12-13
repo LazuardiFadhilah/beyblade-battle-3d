@@ -15,6 +15,7 @@ GLOBAL_OUTLINE_CM = 0.024  # 0.24 mm in 1-unit=1-cm space (blades)
 GLOBAL_OUTLINE_COLOR = (0.047, 0.039, 0.078)  # #0C0A14 anime ink (sRGB)
 
 NG_TOON_BASE = "NG_ToonBase"
+NG_TOON_METAL = "NG_ToonMetal"
 MAT_OUTLINE = "mat_outline_global"
 MOD_OUTLINE = "mod_outline_global"
 
@@ -118,24 +119,61 @@ def ensure_toon_node_group(force_rebuild=False):
     bw = n("ShaderNodeRGBToBW", (-320, 150))
     ng.links.new(s2r.outputs["Color"], bw.inputs["Color"])
 
-    # 2. 3-tone ColorRamp (Shadow 0.0 -> Mid 0.55 -> Lit 1.0)
-    ramp = n("ShaderNodeValToRGB", (-140, 150))
+    # Soft anime airbrush Z/surface gradient + AO crevice darkening for rich painted depth
+    texc = n("ShaderNodeTexCoord", (-700, 380))
+    sep = n("ShaderNodeSeparateXYZ", (-520, 380))
+    ng.links.new(texc.outputs["Generated"], sep.inputs["Vector"])
+    z_grad = n("ShaderNodeMapRange", (-340, 380))
+    z_grad.clamp = True
+    z_grad.inputs[1].default_value = 0.0
+    z_grad.inputs[2].default_value = 1.0
+    z_grad.inputs[3].default_value = 0.86
+    z_grad.inputs[4].default_value = 1.04
+    ng.links.new(sep.outputs["Z"], z_grad.inputs[0])
+
+    ao = n("ShaderNodeAmbientOcclusion", (-520, 560))
+    ao.samples = 8
+    ao.inputs["Distance"].default_value = 0.35
+    ao_ramp = n("ShaderNodeMapRange", (-340, 560))
+    ao_ramp.clamp = True
+    ao_ramp.inputs[1].default_value = 0.35
+    ao_ramp.inputs[2].default_value = 0.95
+    ao_ramp.inputs[3].default_value = 0.45
+    ao_ramp.inputs[4].default_value = 1.0
+    ng.links.new(ao.outputs["AO"], ao_ramp.inputs[0])
+
+    # Modulate lighting luminance slightly by AO so crevices fall naturally into shadow band
+    bw_ao = n("ShaderNodeMath", (-220, 260))
+    bw_ao.operation = "MULTIPLY"
+    ng.links.new(bw.outputs["Val"], bw_ao.inputs[0])
+    ng.links.new(ao_ramp.outputs[0], bw_ao.inputs[1])
+
+    # 2. Smooth-stepped 3-tone anime ColorRamp (Shadow -> Mid -> Lit with rich airbrush falloff)
+    ramp = n("ShaderNodeValToRGB", (-80, 150))
     ramp.color_ramp.interpolation = "LINEAR"
     elts = ramp.color_ramp.elements
-    elts[0].position = 0.08
+    elts[0].position = 0.10
     elts[0].color = (0.0, 0.0, 0.0, 1.0)
-    mid = elts.new(0.22)
-    mid.color = (0.55, 0.55, 0.55, 1.0)
-    elts[-1].position = 0.42
+    mid = elts.new(0.28)
+    mid.color = (0.62, 0.62, 0.62, 1.0)
+    elts[-1].position = 0.52
     elts[-1].color = (1.0, 1.0, 1.0, 1.0)
-    ng.links.new(bw.outputs["Val"], ramp.inputs["Fac"])
+    ng.links.new(bw_ao.outputs[0], ramp.inputs["Fac"])
+
+    # Apply subtle vertical paint gradient to Base Color
+    grad_col = n("ShaderNodeMix", (-260, 20))
+    grad_col.data_type = "RGBA"
+    grad_col.blend_type = "MULTIPLY"
+    grad_col.inputs[0].default_value = 1.0
+    ng.links.new(gi.outputs["Base Color"], grad_col.inputs[6])
+    ng.links.new(z_grad.outputs[0], grad_col.inputs[7])
 
     # Shadow color = Base Color * Shadow Tint
     shad_mix = n("ShaderNodeMix", (-140, -120))
     shad_mix.data_type = "RGBA"
     shad_mix.blend_type = "MULTIPLY"
     shad_mix.inputs[0].default_value = 1.0
-    ng.links.new(gi.outputs["Base Color"], shad_mix.inputs[6])
+    ng.links.new(grad_col.outputs[2], shad_mix.inputs[6])
     ng.links.new(gi.outputs["Shadow Tint"], shad_mix.inputs[7])
 
     # Tone mix: Shadow -> Base Color driven by ColorRamp
@@ -144,12 +182,12 @@ def ensure_toon_node_group(force_rebuild=False):
     tone_mix.blend_type = "MIX"
     ng.links.new(ramp.outputs["Color"], tone_mix.inputs[0])
     ng.links.new(shad_mix.outputs[2], tone_mix.inputs[6])
-    ng.links.new(gi.outputs["Base Color"], tone_mix.inputs[7])
+    ng.links.new(grad_col.outputs[2], tone_mix.inputs[7])
 
-    # 3. Hard anime specular highlight (from Glossy -> ShaderToRGB -> sharp step)
+    # 3. Hard anime specular highlight (Glossy -> ShaderToRGB -> sharp step)
     gloss = n("ShaderNodeBsdfGlossy", (-700, -250))
     gloss.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
-    gloss.inputs["Roughness"].default_value = 0.16
+    gloss.inputs["Roughness"].default_value = 0.22
     gs2r = n("ShaderNodeShaderToRGB", (-500, -250))
     ng.links.new(gloss.outputs["BSDF"], gs2r.inputs["Shader"])
     gbw = n("ShaderNodeRGBToBW", (-320, -250))
@@ -157,8 +195,8 @@ def ensure_toon_node_group(force_rebuild=False):
     gsmooth = n("ShaderNodeMapRange", (-140, -290))
     gsmooth.interpolation_type = "SMOOTHSTEP"
     gsmooth.clamp = True
-    gsmooth.inputs[1].default_value = 0.48
-    gsmooth.inputs[2].default_value = 0.52
+    gsmooth.inputs[1].default_value = 0.26
+    gsmooth.inputs[2].default_value = 0.32
     ng.links.new(gbw.outputs["Val"], gsmooth.inputs[0])
 
     spec_scale = n("ShaderNodeMath", (40, -250))
@@ -206,9 +244,172 @@ def ensure_toon_node_group(force_rebuild=False):
     return ng
 
 
-def get_or_create_toon_material(mat_name, base_hex=None, shadow_hex=None, rim=0.3, spec=0.15):
-    """Create or update a mat_toon_* material wired to shared NG_ToonBase."""
-    ng = ensure_toon_node_group()
+def ensure_toon_metal_node_group(force_rebuild=False):
+    """Build shared NG_ToonMetal: brushed steel grain + multi-stop chrome anime gradient + AO."""
+    ng = bpy.data.node_groups.get(NG_TOON_METAL)
+    if ng is not None and not force_rebuild and len(ng.nodes) > 0:
+        return ng
+    if ng is None:
+        ng = bpy.data.node_groups.new(NG_TOON_METAL, "ShaderNodeTree")
+    ng.nodes.clear()
+    ng.interface.clear()
+
+    inputs = (
+        ("Base Color", "Color", (0.72, 0.78, 0.85, 1.0)),
+        ("Shadow Tint", "Color", (0.28, 0.34, 0.48, 1.0)),
+        ("Rim Strength", "Float", 0.45),
+        ("Spec Strength", "Float", 0.70),
+    )
+    for name, kind, default in inputs:
+        sock = ng.interface.new_socket(name, in_out="INPUT", socket_type=f"NodeSocket{kind}")
+        sock.default_value = default
+    ng.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+
+    def n(ntype, loc=(0, 0)):
+        node = ng.nodes.new(ntype)
+        node.location = loc
+        return node
+
+    gi = n("NodeGroupInput", (-1000, 0))
+    go = n("NodeGroupOutput", (700, 0))
+
+    # Brushed cast-metal micro-grain via radial lathe wave
+    tc = n("ShaderNodeTexCoord", (-1000, 320))
+    wave = n("ShaderNodeTexWave", (-780, 360))
+    wave.wave_type = "RINGS"
+    wave.rings_direction = "Z"
+    wave.inputs["Scale"].default_value = 34.0
+    wave.inputs["Distortion"].default_value = 1.2
+    wave.inputs["Detail"].default_value = 3.0
+    ng.links.new(tc.outputs["Object"], wave.inputs["Vector"])
+
+    # Reflection-driven glossy + diffuse combo -> ShaderToRGB
+    gloss = n("ShaderNodeBsdfGlossy", (-780, 100))
+    gloss.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    gloss.inputs["Roughness"].default_value = 0.24
+    diff = n("ShaderNodeBsdfDiffuse", (-780, -80))
+    diff.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    bsdf_mix = n("ShaderNodeMixShader", (-580, 40))
+    bsdf_mix.inputs[0].default_value = 0.72  # mostly reflective metal response
+    ng.links.new(diff.outputs["BSDF"], bsdf_mix.inputs[1])
+    ng.links.new(gloss.outputs["BSDF"], bsdf_mix.inputs[2])
+
+    s2r = n("ShaderNodeShaderToRGB", (-420, 40))
+    ng.links.new(bsdf_mix.outputs["Shader"], s2r.inputs["Shader"])
+    bw = n("ShaderNodeRGBToBW", (-260, 40))
+    ng.links.new(s2r.outputs["Color"], bw.inputs["Color"])
+
+    # Blend subtle brushed ring variation + reflection view band + AO
+    refl_dot = n("ShaderNodeVectorMath", (-580, 240))
+    refl_dot.operation = "DOT_PRODUCT"
+    ng.links.new(tc.outputs["Reflection"], refl_dot.inputs[0])
+    refl_dot.inputs[1].default_value = (0.35, -0.45, 0.82)
+
+    refl_map = n("ShaderNodeMapRange", (-420, 240))
+    refl_map.clamp = True
+    refl_map.inputs[1].default_value = -0.8
+    refl_map.inputs[2].default_value = 0.9
+    refl_map.inputs[3].default_value = 0.0
+    refl_map.inputs[4].default_value = 1.0
+    ng.links.new(refl_dot.outputs["Value"], refl_map.inputs[0])
+
+    comb1 = n("ShaderNodeMath", (-120, 120))
+    comb1.operation = "MULTIPLY_ADD"
+    comb1.inputs[1].default_value = 0.65
+    ng.links.new(bw.outputs["Val"], comb1.inputs[0])
+    # Mix with reflection angle & brushed grain
+    grain_scale = n("ShaderNodeMapRange", (-560, 360))
+    grain_scale.inputs[1].default_value = 0.0
+    grain_scale.inputs[2].default_value = 1.0
+    grain_scale.inputs[3].default_value = -0.05
+    grain_scale.inputs[4].default_value = 0.05
+    ng.links.new(wave.outputs["Fac"], grain_scale.inputs[0])
+
+    refl_w = n("ShaderNodeMath", (-260, 200))
+    refl_w.operation = "MULTIPLY"
+    refl_w.inputs[1].default_value = 0.35
+    ng.links.new(refl_map.outputs[0], refl_w.inputs[0])
+    ng.links.new(refl_w.outputs[0], comb1.inputs[2])
+
+    comb2 = n("ShaderNodeMath", (30, 120))
+    comb2.operation = "ADD"
+    comb2.use_clamp = True
+    ng.links.new(comb1.outputs[0], comb2.inputs[0])
+    ng.links.new(grain_scale.outputs[0], comb2.inputs[1])
+
+    # 5-stop Anime Chrome / Brushed Steel Gradient ColorRamp
+    # Classic dark reflection dip before sharp white specular peak, bounce-lifted shadow!
+    chrome_ramp = n("ShaderNodeValToRGB", (180, 120))
+    chrome_ramp.color_ramp.interpolation = "LINEAR"
+    ce = chrome_ramp.color_ramp.elements
+    ce[0].position = 0.12
+    ce[0].color = (0.26, 0.30, 0.42, 1.0)     # bounce-lit cool gunmetal shadow (no crush)
+    c1 = ce.new(0.32)
+    c1.color = (0.50, 0.56, 0.67, 1.0)        # cool mid steel
+    c2 = ce.new(0.52)
+    c2.color = (0.84, 0.89, 0.95, 1.0)        # bright brushed silver
+    c3 = ce.new(0.67)
+    c3.color = (0.42, 0.48, 0.60, 1.0)        # anime chrome dark reflection band!
+    ce[-1].position = 0.80
+    ce[-1].color = (0.98, 0.99, 1.0, 1.0)     # razor white specular highlight
+    ng.links.new(comb2.outputs[0], chrome_ramp.inputs["Fac"])
+
+    # Multiply with Base Color tint + AO crevices
+    ao = n("ShaderNodeAmbientOcclusion", (0, -140))
+    ao.samples = 8
+    ao.inputs["Distance"].default_value = 0.28
+    ao_map = n("ShaderNodeMapRange", (180, -140))
+    ao_map.clamp = True
+    ao_map.inputs[1].default_value = 0.30
+    ao_map.inputs[2].default_value = 0.95
+    ao_map.inputs[3].default_value = 0.48
+    ao_map.inputs[4].default_value = 1.0
+    ng.links.new(ao.outputs["AO"], ao_map.inputs[0])
+
+    tint_mix = n("ShaderNodeMix", (380, 60))
+    tint_mix.data_type = "RGBA"
+    tint_mix.blend_type = "MULTIPLY"
+    tint_mix.inputs[0].default_value = 0.65
+    ng.links.new(chrome_ramp.outputs["Color"], tint_mix.inputs[6])
+    ng.links.new(gi.outputs["Base Color"], tint_mix.inputs[7])
+
+    ao_mix = n("ShaderNodeMix", (480, -40))
+    ao_mix.data_type = "RGBA"
+    ao_mix.blend_type = "MULTIPLY"
+    ao_mix.inputs[0].default_value = 1.0
+    ng.links.new(tint_mix.outputs[2], ao_mix.inputs[6])
+    ng.links.new(ao_map.outputs[0], ao_mix.inputs[7])
+
+    # Grazing metallic rim light
+    lw = n("ShaderNodeLayerWeight", (180, -320))
+    lw.inputs["Blend"].default_value = 0.55
+    rim_step = n("ShaderNodeMapRange", (340, -320))
+    rim_step.clamp = True
+    rim_step.inputs[1].default_value = 0.62
+    rim_step.inputs[2].default_value = 0.70
+    ng.links.new(lw.outputs["Facing"], rim_step.inputs[0])
+    rim_sc = n("ShaderNodeMath", (480, -300))
+    rim_sc.operation = "MULTIPLY"
+    ng.links.new(rim_step.outputs[0], rim_sc.inputs[0])
+    ng.links.new(gi.outputs["Rim Strength"], rim_sc.inputs[1])
+
+    rim_mix = n("ShaderNodeMix", (560, 0))
+    rim_mix.data_type = "RGBA"
+    rim_mix.blend_type = "SCREEN"
+    ng.links.new(rim_sc.outputs[0], rim_mix.inputs[0])
+    ng.links.new(ao_mix.outputs[2], rim_mix.inputs[6])
+    rim_mix.inputs[7].default_value = (0.95, 0.98, 1.0, 1.0)
+
+    em = n("ShaderNodeEmission", (630, 0))
+    ng.links.new(rim_mix.outputs[2], em.inputs["Color"])
+    ng.links.new(em.outputs["Emission"], go.inputs["Shader"])
+    return ng
+
+
+def get_or_create_toon_material(mat_name, base_hex=None, shadow_hex=None, rim=0.25, spec=0.15):
+    """Create or update a mat_toon_* material (auto-selects NG_ToonMetal for metallic parts)."""
+    is_metal = ("silver" in mat_name) or ("metal" in mat_name)
+    ng = ensure_toon_metal_node_group() if is_metal else ensure_toon_node_group()
     if mat_name in PALETTE and base_hex is None:
         base_hex, shadow_hex, rim, spec = PALETTE[mat_name]
     base_hex = base_hex or "#CCCCCC"

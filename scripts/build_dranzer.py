@@ -38,10 +38,11 @@ def build_bit_chip():
     sc.collection.children.link(col)
 
     m_blue = ts.get_or_create_toon_material("mat_toon_dranzer_blue")
+    m_silver = ts.get_or_create_toon_material("mat_toon_silver_warm")
     m_chip = ts.get_or_create_textured_toon_material(
         "mat_toon_dranzer_bitchip",
         os.path.join(TEX_DIR, "T_Dranzer_BitChip.png"),
-        shadow_hex="#374285", rim=0.18, spec=0.14
+        shadow_hex="#374285", rim=0.22, spec=0.35
     )
 
     bm = bmesh.new()
@@ -64,8 +65,8 @@ def build_bit_chip():
         j = (i + 1) % segs
         bm.faces.new((ring_bot[i], ring_bot[j], ring_mid[j], ring_mid[i])).material_index = 0
         bm.faces.new((ring_mid[i], ring_mid[j], ring_top[j], ring_top[i])).material_index = 0
-        bm.faces.new((ring_top[i], ring_top[j], ring_in[j], ring_in[i])).material_index = 0
-        bm.faces.new((ring_in[i], ring_in[j], ring_rec[j], ring_rec[i])).material_index = 0
+        bm.faces.new((ring_top[i], ring_top[j], ring_in[j], ring_in[i])).material_index = 2
+        bm.faces.new((ring_in[i], ring_in[j], ring_rec[j], ring_rec[i])).material_index = 2
 
     c_bot = bm.verts.new((0, 0, z0))
     c_top = bm.verts.new((0, 0, z_rec))
@@ -77,7 +78,11 @@ def build_bit_chip():
     for sx in (-1.0, 1.0):
         bg.add_box(bm, sx * 0.85, 0.0, 2.20, 0.34, 0.34, 0.22, mat_idx=0)
 
-    ob = bg.finish_mesh_object("dranzer_bit_chip", bm, col, [m_blue, m_chip], smooth=True, auto_uv=True)
+    for k in range(8):
+        a = k * math.pi / 4.0 + math.pi / 8.0
+        bg.add_box(bm, 0.86 * math.cos(a), 0.86 * math.sin(a), 2.19, 0.06, 0.06, 0.16, rot_z=a, mat_idx=0)
+
+    ob = bg.finish_mesh_object("dranzer_bit_chip", bm, col, [m_blue, m_chip, m_silver], smooth=True, auto_uv=True)
 
     me = ob.data
     uv_layer = me.uv_layers.active.data
@@ -102,10 +107,11 @@ def build_attack_ring():
 
     m_blue = ts.get_or_create_toon_material("mat_toon_dranzer_blue")
     m_yellow = ts.get_or_create_toon_material("mat_toon_dranzer_yellow")
+    m_silver = ts.get_or_create_toon_material("mat_toon_silver_warm")
     m_decal = ts.get_or_create_textured_toon_material(
         "mat_toon_dranzer_wing_decal",
         os.path.join(TEX_DIR, "T_Dranzer_WingDecal.png"),
-        shadow_hex="#6B2442", rim=0.18, spec=0.16
+        shadow_hex="#6B2442", rim=0.22, spec=0.32
     )
 
     bm = bmesh.new()
@@ -179,6 +185,14 @@ def build_attack_ring():
             stk_in.append(rot(r_i, a_loc))
         bg.add_extruded_ribbon_2d(bm, stk_out, stk_in, z_bot=1.96, z_top=2.11, bevel=0.015, mat_body=0, mat_top=2)
 
+        # 2e. Metallic strut rivets + 3 stepped wing-tip armor ridges seated cleanly inside crescent wing
+        for a_riv in (ang0 + math.radians(38.0), ang0 - math.radians(38.0)):
+            bg.add_box(bm, 1.10 * math.cos(a_riv), 1.10 * math.sin(a_riv), 2.06, 0.11, 0.11, 0.22, rot_z=a_riv, mat_idx=3)
+        for stp in range(3):
+            a_st = ang0 + math.radians(14.0 + 10.0 * stp)
+            r_st = 2.04 + 0.04 * stp
+            bg.add_box(bm, r_st * math.cos(a_st), r_st * math.sin(a_st), 1.97, 0.15, 0.06, 0.46, rot_z=a_st + 0.35, mat_idx=0)
+
     # 3. Two Sculpted Phoenix/Eagle Heads (at 90° and 270°, facing clockwise!)
     for k in range(2):
         ang0 = math.pi / 2.0 + k * math.pi
@@ -215,7 +229,16 @@ def build_attack_ring():
         ]
         bg.add_prism_from_2d(bm, eye_pts, z_bot=2.10, z_top=2.25, bevel=0.015, mat_body=0, mat_top=1)
 
-    ob = bg.finish_mesh_object("dranzer_attack_ring", bm, col, [m_blue, m_yellow, m_decal], smooth=True, auto_uv=True)
+        # Layered crest plume ridge on Phoenix head for sharper anime silhouette
+        plume_pts = [
+            rot_p(1.60, -10.0),
+            rot_p(2.04, -14.0),
+            rot_p(1.86, -24.0),
+            rot_p(1.54, -20.0),
+        ]
+        bg.add_prism_from_2d(bm, plume_pts, z_bot=2.08, z_top=2.24, bevel=0.02, mat_body=0)
+
+    ob = bg.finish_mesh_object("dranzer_attack_ring", bm, col, [m_blue, m_yellow, m_decal, m_silver], smooth=True, auto_uv=True)
 
     # Map ONLY top horizontal decal faces (normal.z > 0.7)
     me = ob.data
@@ -256,6 +279,11 @@ def build_weight_disk():
         inner_rz=[(r_in + 0.04, 1.49), (r_in, 1.45), (r_in, 1.19), (r_in + 0.04, 1.15)],
         segs=8, mat_idx=0, angle_offset=math.pi / 8.0
     )
+    # 8 machined perimeter balance pockets & bevel lugs (at 22.5 deg offsets, avoiding 0/180 blade_base clips)
+    for k in range(8):
+        a = k * math.pi / 4.0 + math.pi / 8.0
+        bg.add_box(bm, 1.66 * math.cos(a), 1.66 * math.sin(a), 1.48, 0.32, 0.14, 0.14, rot_z=a, mat_idx=0)
+        bg.add_box(bm, 1.94 * math.cos(a), 1.94 * math.sin(a), 1.32, 0.14, 0.10, 0.14, rot_z=a, mat_idx=0)
 
     ob = bg.finish_mesh_object("dranzer_weight_disk", bm, col, [m_silver], smooth=True, auto_uv=True)
     ts.apply_global_outline(ob, 0.95)
