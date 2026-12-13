@@ -1,29 +1,32 @@
-# Beyblade Battle 3D — Style Guide & Technical Lock (Gate 1)
+# Beyblade Battle 3D — Style Guide & Technical Lock (Gate 1 — Opsi B 1:1 Anime)
 
 ## 1. Spesifikasi Proyek
 - **Resolusi & FPS:** `1080x1920` (9:16 vertikal), `30 fps`, target durasi `30–45 detik` (`900–1350 frame`).
 - **Engine:** Blender `5.3.0` headless (`bpy`), **`BLENDER_EEVEE`** (Apple Silicon Metal), `taa_render_samples = 16` (final) / `32` (look-dev turntable), `view_transform = "Standard"` (menjaga warna anime flat & saturasi tetap tajam, tidak pudar seperti AgX/Filmic).
 - **Skala:** **1 Blender unit = 1 cm** (`scene.unit_settings.system = "METRIC"`, `scale_length = 0.01`, `length_unit = "CENTIMETERS"`).
   - Diameter total blade: **4.8 cm** (`R = 2.4 cm`).
-  - Tinggi total blade: **2.5 cm** (Dragoon) / **2.7 cm** (Dranzer).
+  - Tinggi total blade: **2.45 cm** (Dragoon S) / **2.75 cm** (Dranzer S).
   - Diameter stadium bowl: **38.0 cm** (battle floor ~34 cm, kedalaman cekungan 5.0 cm, tinggi rim 4.0 cm).
 - **Konvensi Penamaan:**
   - Objek: `<blade>_<part>` tanpa spasi dan tanpa suffix default `.001` (contoh: `dragoon_attack_ring`, `dranzer_weight_disk`, `stadium_bowl`).
-  - Material: `mat_toon_<name>` (contoh: `mat_toon_blue`, `mat_toon_red`, `mat_outline_global`).
+  - Material: `mat_toon_<name>` (contoh: `mat_toon_dragoon_white`, `mat_toon_dranzer_blue`, `mat_outline_global`).
 
-## 2. Arsitektur 5 Part Blade (1.0 unit = 1.0 cm)
-Setiap blade di `10_blades/<blade>/` dipecah menjadi 5 file `.blend` terpisah (masing-masing koleksi `Asset_<Blade>_<Part>`), lalu dirakit/di-link di shot tanpa copy:
-1. **`bit_chip.blend`** (`z = 2.15 .. 2.55 cm`): Plate emblem oktagonal datar (`R = 0.78 cm`), bezel miring + relief emblem naga/phoenix 3D tipis (Fase 1 flat emblem plate, tanpa full bit-beast 3D).
-2. **`attack_ring.blend`** (`z = 1.50 .. 2.20 cm`): Bagian paling dominan di siluet 200 px. Bevel tajam, panel line, slot bit-chip di tengah.
-   - **Dragoon (*Reverse Dragon* — Left Spin):** 4 bilah sayap naga menyapu berlawanan arah jarum jam (4-fold symmetry), taring/tanduk tajam di ujung luar, lubang ventilasi/panel line di sayap.
-   - **Dranzer (*Double Wing* — Right Spin):** 2 sayap lebar simetris (2-fold symmetry) menyapu searah jarum jam dengan ujung bergerigi ganda (twin feather notches) + paruh/crest emas di pusat.
-3. **`weight_disk.blend`** (`z = 1.15 .. 1.50 cm`): Cincin logam oktagonal di bawah Attack Ring, berdiameter **4.2–4.4 cm** agar sisi metal terlihat berkilau di antara Attack Ring dan Blade Base.
-   - Dragoon: *Eight Wide* (profil lebar, tepi tegas).
-   - Dranzer: *Eight Balance* (profil berundak/bevel miring).
-4. **`spin_gear.blend`** (`z = 0.70 .. 1.25 cm`): Inti pengunci tengah (core cylinder + gigi/kait kiri/kanan + ring aksen) yang menghubungkan Weight Disk dan Blade Base.
-5. **`blade_base.blend`** (`z = 0.00 .. 0.85 cm`): Bagian bawah yang menyentuh lantai arena di `z = 0.00 cm`.
-   - Dragoon: *Storm Grip Base* (lebih rendah & agresif, flat rubber tip).
-   - Dranzer: *Spiral Change Base* (lebih tinggi sedikit, collar bergerigi & sharp/semi-flat tip).
+## 2. Arsitektur 5 Part Blade (1:1 Anime Bakuten Shoot)
+Setiap blade di `10_blades/<blade>/` dipecah menjadi 5 file `.blend` terpisah (masing-masing koleksi `Asset_<Blade>_<Part>`):
+
+### Dragoon S (Anime Version — Left Spin)
+1. **`bit_chip.blend`**: Disk silindris putih (`d = 1.8 cm`, `h = 0.32 cm`) dengan 2 locking lug 180°, chamfer atas 45°, serta recessed circular sticker (ring luar cyan `#12C8E8`, bidang kuning `#FFE02E`, naga biru Seiryuu `#1E6BFF` + teks `YK-07` & `DRAGOON`).
+2. **`attack_ring.blend` (*Reverse Dragon*)**: Putih mutiara `#F2F5FA`, 4 bilah sayap menyapu CCW ber-bevel tajam, bibir cetakan luar di tiap sayap + cekungan stiker (merah-hitam `#E62028`), 4 cutout segitiga di pangkal sayap dengan aksen hijau zamrud `#10B858`, dan 2 pelindung lengkung mengapit bit chip.
+3. **`weight_disk.blend` (*Eight Wide*)**: Oktagon beraturan 8 sisi, metal silver-zinc `#BAC6D4` dengan bevel atas-bawah dan step profil lebar di keliling (`R = 2.15 cm`).
+4. **`spin_gear.blend` (*Left SG*)**: Inti silinder abu-putih `#D8DEE8` dengan dua klip pengunci samping arah putar kiri dan cincin metal internal.
+5. **`blade_base.blend` (*Storm Grip Base*)**: Bodi rendah putih `#F2F5FA` dengan flange penahan Weight Disk, 2 kait klip vertikal, collar bergaris, dan rubber flat tip gelap `#232838` menyentuh `z = 0.00 cm`.
+
+### Dranzer S (Dranzer Spiral — Right Spin)
+1. **`bit_chip.blend`**: Disk silindris royal blue `#1543B4` dengan 2 locking lug 180°, recessed circular sticker (ring luar hijau `#00C853`, bidang kuning `#FFEB3B`, phoenix merah-oranye Suzaku `#E53935` + teks `DRZ2` & `DRANZER`).
+2. **`attack_ring.blend` (*Double Wing*)**: Royal cobalt blue `#1543B4`, simetri 2-fold: 2 sayap sabit utama dengan bibir luar & cekungan stiker gradasi merah-kuning (`#E53935 -> #FFEB3B`), 2 pahatan kepala phoenix di kuadran 90° lengkap dengan stiker mata segitiga kuning `#FFEB3B`, dan 2 void cutout lengkung besar yang memperlihatkan Weight Disk metal di bawahnya.
+3. **`weight_disk.blend` (*Eight Balance*)**: Oktagon beraturan 8 sisi metal zinc `#A4AEB8` berundak dengan alur tengah di tepi (`R = 2.12 cm`).
+4. **`spin_gear.blend` (*Right SG Free Shaft*)**: Royal blue `#1543B4` dengan poros bearing metal tengah `#A4AEB8`.
+5. **`blade_base.blend` (*Spiral Change Base*)**: Bodi bertingkat lebih tinggi royal blue `#1543B4`, 2 pengait samping, collar bergerigi, dan tip logam tajam/semi-flat `#A4AEB8` menyentuh `z = 0.00 cm`.
 
 ## 3. Palet Warna Anime (Hex & sRGB)
 ### Dragoon (Hero Biru — Left Spin)

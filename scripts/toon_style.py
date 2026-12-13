@@ -5,12 +5,13 @@ Engine: BLENDER_EEVEE (Blender 5.3+), view_transform='Standard' so anime colors 
 Outline thickness comes from ONE global setting: GLOBAL_OUTLINE_CM.
 """
 import math
+import os
 import bpy
 
 # ==============================================================================
 # ONE GLOBAL SETTING FOR OUTLINE & SCALE
 # ==============================================================================
-GLOBAL_OUTLINE_CM = 0.035  # 0.35 mm in 1-unit=1-cm space (blades)
+GLOBAL_OUTLINE_CM = 0.024  # 0.24 mm in 1-unit=1-cm space (blades)
 GLOBAL_OUTLINE_COLOR = (0.047, 0.039, 0.078)  # #0C0A14 anime ink (sRGB)
 
 NG_TOON_BASE = "NG_ToonBase"
@@ -32,26 +33,28 @@ def hex_to_linear(hex_str):
     return srgb_to_linear(rgb)
 
 
-# Official G1 Palette (hex)
+# Official G1 Opsi B (1:1 Anime) Palette: (base_hex, shadow_tint_hex, rim, spec)
 PALETTE = {
-    # Dragoon (Hero Blue)
-    "mat_toon_blue":        ("#1E6BFF", "#4F5D9E", 0.30, 0.15),
-    "mat_toon_ice":         ("#EBF2FF", "#687AB8", 0.25, 0.10),
-    "mat_toon_cyan":        ("#2EE8FF", "#3A6FA8", 0.45, 0.25),
-    "mat_toon_navy":        ("#14224A", "#2C3566", 0.25, 0.10),
-    "mat_toon_silver_cool": ("#B8CCE0", "#556894", 0.40, 0.55),
-    # Dranzer (Hero Red)
-    "mat_toon_red":         ("#E62028", "#6B2A4A", 0.30, 0.15),
-    "mat_toon_charcoal":    ("#221E2E", "#382848", 0.25, 0.12),
-    "mat_toon_gold":        ("#FFB524", "#8A4632", 0.40, 0.45),
-    "mat_toon_silver_warm": ("#C8C2CC", "#695A78", 0.40, 0.55),
-    # Arena
-    "mat_toon_arena_dish":  ("#242D45", "#4D5A82", 0.10, 0.00),
-    "mat_toon_arena_rim":   ("#DCE4F5", "#6A78A3", 0.15, 0.05),
-    "mat_toon_arena_mark":  ("#4B6091", "#5E72A8", 0.20, 0.00),
-    "mat_toon_arena_blue":  ("#1E6BFF", "#4F5D9E", 0.20, 0.05),
-    "mat_toon_arena_red":   ("#E62028", "#6B2A4A", 0.20, 0.05),
-    "mat_toon_dark_ink":    ("#111322", "#2B2D47", 0.10, 0.00),
+    # Dragoon S (Anime Version — White plastic, Red/Black/Green decals, Cool Silver WD)
+    "mat_toon_dragoon_white":  ("#F2F5FA", "#7D90BE", 0.25, 0.14),
+    "mat_toon_dragoon_grey":   ("#D8DEE8", "#6B7B9E", 0.20, 0.12),
+    "mat_toon_dragoon_red":    ("#E62028", "#6B2442", 0.25, 0.18),
+    "mat_toon_dragoon_green":  ("#10B858", "#205B58", 0.25, 0.12),
+    "mat_toon_dragoon_rubber": ("#232838", "#353E5C", 0.15, 0.04),
+    "mat_toon_silver_cool":    ("#BAC6D4", "#5C6D8A", 0.35, 0.58),
+    # Dranzer S (Anime Version — Royal Blue plastic, Red/Yellow decals, Zinc WD)
+    "mat_toon_dranzer_blue":   ("#1543B4", "#374285", 0.30, 0.16),
+    "mat_toon_dranzer_red":    ("#E53935", "#6B2442", 0.25, 0.18),
+    "mat_toon_dranzer_yellow": ("#FFEB3B", "#8F6A30", 0.25, 0.15),
+    "mat_toon_dranzer_green":  ("#00C853", "#205B58", 0.25, 0.12),
+    "mat_toon_silver_warm":    ("#A4AEB8", "#565E73", 0.35, 0.58),
+    # Shared & Arena
+    "mat_toon_dark_ink":       ("#141624", "#2B2D47", 0.10, 0.00),
+    "mat_toon_arena_dish":     ("#1E2436", "#424E73", 0.08, 0.00),
+    "mat_toon_arena_rim":      ("#D4DCEB", "#6A78A3", 0.15, 0.05),
+    "mat_toon_arena_mark":     ("#4CE0FF", "#3A6FA8", 0.20, 0.00),
+    "mat_toon_arena_blue":     ("#1E6BFF", "#4F5D9E", 0.20, 0.05),
+    "mat_toon_arena_red":      ("#E62028", "#6B2A4A", 0.20, 0.05),
 }
 
 
@@ -231,34 +234,53 @@ def get_or_create_toon_material(mat_name, base_hex=None, shadow_hex=None, rim=0.
     return mat
 
 
+def get_or_create_textured_toon_material(mat_name, image_path, shadow_hex="#6878A8", rim=0.18, spec=0.12):
+    """Create a mat_toon_* material driven by a crisp anime sticker/emblem Image Texture."""
+    ng = ensure_toon_node_group()
+    mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(mat_name)
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (320, 0)
+    grp = nt.nodes.new("ShaderNodeGroup")
+    grp.name = "mat_toon_base"
+    grp.node_tree = ng
+    grp.location = (60, 0)
+
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.location = (-260, 80)
+    tex.extension = "EXTEND"
+    abs_p = os.path.abspath(image_path)
+    img = bpy.data.images.load(abs_p, check_existing=True)
+    img.colorspace_settings.name = "sRGB"
+    img.pack()
+    tex.image = img
+
+    nt.links.new(tex.outputs["Color"], grp.inputs["Base Color"])
+    grp.inputs["Shadow Tint"].default_value = hex_to_linear(shadow_hex)
+    grp.inputs["Rim Strength"].default_value = rim
+    grp.inputs["Spec Strength"].default_value = spec
+    nt.links.new(grp.outputs["Shader"], out.inputs["Surface"])
+    mat.diffuse_color = (0.85, 0.85, 0.85, 1.0)
+    return mat
+
+
 def get_or_create_outline_material():
-    """Global inverted-hull outline material (never casts shadows onto inner mesh)."""
+    """Global inverted-hull outline material (opaque backface-culled, crisp zero-dither ink)."""
     mat = bpy.data.materials.get(MAT_OUTLINE) or bpy.data.materials.new(MAT_OUTLINE)
     nt = mat.node_tree
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     em = nt.nodes.new("ShaderNodeEmission")
-    tr = nt.nodes.new("ShaderNodeBsdfTransparent")
-    mx = nt.nodes.new("ShaderNodeMixShader")
-    geo = nt.nodes.new("ShaderNodeNewGeometry")
-    lp = nt.nodes.new("ShaderNodeLightPath")
-    hide_hull = nt.nodes.new("ShaderNodeMath")
-    hide_hull.operation = "MAXIMUM"
-
     em.inputs["Color"].default_value = srgb_to_linear(GLOBAL_OUTLINE_COLOR)
-    nt.links.new(geo.outputs["Backfacing"], hide_hull.inputs[0])
-    nt.links.new(lp.outputs["Is Shadow Ray"], hide_hull.inputs[1])
-    nt.links.new(hide_hull.outputs[0], mx.inputs[0])
-    nt.links.new(em.outputs["Emission"], mx.inputs[1])
-    nt.links.new(tr.outputs["BSDF"], mx.inputs[2])
-    nt.links.new(mx.outputs["Shader"], out.inputs["Surface"])
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
 
     mat.use_backface_culling = True
     if hasattr(mat, "use_backface_culling_shadow"):
         mat.use_backface_culling_shadow = True
     if hasattr(mat, "use_transparent_shadow"):
         mat.use_transparent_shadow = True
-    mat.surface_render_method = "DITHERED"
     mat.diffuse_color = srgb_to_linear(GLOBAL_OUTLINE_COLOR)
     return mat
 
