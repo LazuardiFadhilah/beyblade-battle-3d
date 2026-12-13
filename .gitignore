@@ -1,0 +1,7 @@
+*.blend1
+*.blend2
+.DS_Store
+__pycache__/
+*.pyc
+50_render/frames/*.png
+!50_render/frames/.gitkeep

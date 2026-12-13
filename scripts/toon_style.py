@@ -1,0 +1,317 @@
+"""Shared Toon Shader, Global Outline, Scale & Lighting Rig for Beyblade Battle 3D.
+
+Scale convention (PRD): 1 Blender unit = 1 cm (length_unit='CENTIMETERS', scale_length=0.01).
+Engine: BLENDER_EEVEE (Blender 5.3+), view_transform='Standard' so anime colors stay vibrant.
+Outline thickness comes from ONE global setting: GLOBAL_OUTLINE_CM.
+"""
+import math
+import bpy
+
+# ==============================================================================
+# ONE GLOBAL SETTING FOR OUTLINE & SCALE
+# ==============================================================================
+GLOBAL_OUTLINE_CM = 0.035  # 0.35 mm in 1-unit=1-cm space (blades)
+GLOBAL_OUTLINE_COLOR = (0.047, 0.039, 0.078)  # #0C0A14 anime ink (sRGB)
+
+NG_TOON_BASE = "NG_ToonBase"
+MAT_OUTLINE = "mat_outline_global"
+MOD_OUTLINE = "mod_outline_global"
+
+
+def srgb_to_linear(rgb):
+    """Convert 0..1 sRGB tuple to Blender linear RGBA."""
+    out = []
+    for c in rgb[:3]:
+        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+    return (out[0], out[1], out[2], 1.0)
+
+
+def hex_to_linear(hex_str):
+    h = hex_str.lstrip("#")
+    rgb = tuple(int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    return srgb_to_linear(rgb)
+
+
+# Official G1 Palette (hex)
+PALETTE = {
+    # Dragoon (Hero Blue)
+    "mat_toon_blue":        ("#1E6BFF", "#4F5D9E", 0.30, 0.15),
+    "mat_toon_ice":         ("#EBF2FF", "#687AB8", 0.25, 0.10),
+    "mat_toon_cyan":        ("#2EE8FF", "#3A6FA8", 0.45, 0.25),
+    "mat_toon_navy":        ("#14224A", "#2C3566", 0.25, 0.10),
+    "mat_toon_silver_cool": ("#B8CCE0", "#556894", 0.40, 0.55),
+    # Dranzer (Hero Red)
+    "mat_toon_red":         ("#E62028", "#6B2A4A", 0.30, 0.15),
+    "mat_toon_charcoal":    ("#221E2E", "#382848", 0.25, 0.12),
+    "mat_toon_gold":        ("#FFB524", "#8A4632", 0.40, 0.45),
+    "mat_toon_silver_warm": ("#C8C2CC", "#695A78", 0.40, 0.55),
+    # Arena
+    "mat_toon_arena_dish":  ("#242D45", "#4D5A82", 0.10, 0.00),
+    "mat_toon_arena_rim":   ("#DCE4F5", "#6A78A3", 0.15, 0.05),
+    "mat_toon_arena_mark":  ("#4B6091", "#5E72A8", 0.20, 0.00),
+    "mat_toon_arena_blue":  ("#1E6BFF", "#4F5D9E", 0.20, 0.05),
+    "mat_toon_arena_red":   ("#E62028", "#6B2A4A", 0.20, 0.05),
+    "mat_toon_dark_ink":    ("#111322", "#2B2D47", 0.10, 0.00),
+}
+
+
+def setup_scene_defaults(scene=None, samples=16, res_x=1080, res_y=1920, fps=30):
+    """Apply PRD scale, Eevee engine, Standard view transform, and render specs."""
+    sc = scene or bpy.context.scene
+    sc.unit_settings.system = "METRIC"
+    sc.unit_settings.scale_length = 0.01  # 1 Blender unit = 1 cm
+    sc.unit_settings.length_unit = "CENTIMETERS"
+
+    sc.render.engine = "BLENDER_EEVEE"
+    sc.eevee.taa_render_samples = samples
+    sc.render.resolution_x = res_x
+    sc.render.resolution_y = res_y
+    sc.render.resolution_percentage = 100
+    sc.render.fps = fps
+    if hasattr(sc.render.image_settings, "media_type"):
+        sc.render.image_settings.media_type = "IMAGE"
+    sc.render.image_settings.file_format = "PNG"
+
+    sc.view_settings.view_transform = "Standard"
+    sc.view_settings.look = "None"
+    return sc
+
+
+def ensure_toon_node_group(force_rebuild=False):
+    """Build shared NG_ToonBase using Shader to RGB + 3-tone ColorRamp + Rim + Specular."""
+    ng = bpy.data.node_groups.get(NG_TOON_BASE)
+    if ng is not None and not force_rebuild and len(ng.nodes) > 0:
+        return ng
+    if ng is None:
+        ng = bpy.data.node_groups.new(NG_TOON_BASE, "ShaderNodeTree")
+    ng.nodes.clear()
+    ng.interface.clear()
+
+    inputs = (
+        ("Base Color", "Color", (0.8, 0.8, 0.8, 1.0)),
+        ("Shadow Tint", "Color", (0.35, 0.35, 0.55, 1.0)),
+        ("Rim Strength", "Float", 0.3),
+        ("Spec Strength", "Float", 0.15),
+    )
+    for name, kind, default in inputs:
+        sock = ng.interface.new_socket(name, in_out="INPUT", socket_type=f"NodeSocket{kind}")
+        sock.default_value = default
+    ng.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+
+    def n(ntype, loc=(0, 0)):
+        node = ng.nodes.new(ntype)
+        node.location = loc
+        return node
+
+    gi = n("NodeGroupInput", (-900, 0))
+    go = n("NodeGroupOutput", (650, 0))
+
+    # 1. Diffuse -> Shader to RGB (reacts to scene lights & colored flashes in Eevee)
+    diff = n("ShaderNodeBsdfDiffuse", (-700, 150))
+    diff.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    s2r = n("ShaderNodeShaderToRGB", (-500, 150))
+    ng.links.new(diff.outputs["BSDF"], s2r.inputs["Shader"])
+
+    bw = n("ShaderNodeRGBToBW", (-320, 150))
+    ng.links.new(s2r.outputs["Color"], bw.inputs["Color"])
+
+    # 2. 3-tone ColorRamp (Shadow 0.0 -> Mid 0.55 -> Lit 1.0)
+    ramp = n("ShaderNodeValToRGB", (-140, 150))
+    ramp.color_ramp.interpolation = "LINEAR"
+    elts = ramp.color_ramp.elements
+    elts[0].position = 0.08
+    elts[0].color = (0.0, 0.0, 0.0, 1.0)
+    mid = elts.new(0.22)
+    mid.color = (0.55, 0.55, 0.55, 1.0)
+    elts[-1].position = 0.42
+    elts[-1].color = (1.0, 1.0, 1.0, 1.0)
+    ng.links.new(bw.outputs["Val"], ramp.inputs["Fac"])
+
+    # Shadow color = Base Color * Shadow Tint
+    shad_mix = n("ShaderNodeMix", (-140, -120))
+    shad_mix.data_type = "RGBA"
+    shad_mix.blend_type = "MULTIPLY"
+    shad_mix.inputs[0].default_value = 1.0
+    ng.links.new(gi.outputs["Base Color"], shad_mix.inputs[6])
+    ng.links.new(gi.outputs["Shadow Tint"], shad_mix.inputs[7])
+
+    # Tone mix: Shadow -> Base Color driven by ColorRamp
+    tone_mix = n("ShaderNodeMix", (120, 60))
+    tone_mix.data_type = "RGBA"
+    tone_mix.blend_type = "MIX"
+    ng.links.new(ramp.outputs["Color"], tone_mix.inputs[0])
+    ng.links.new(shad_mix.outputs[2], tone_mix.inputs[6])
+    ng.links.new(gi.outputs["Base Color"], tone_mix.inputs[7])
+
+    # 3. Hard anime specular highlight (from Glossy -> ShaderToRGB -> sharp step)
+    gloss = n("ShaderNodeBsdfGlossy", (-700, -250))
+    gloss.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    gloss.inputs["Roughness"].default_value = 0.16
+    gs2r = n("ShaderNodeShaderToRGB", (-500, -250))
+    ng.links.new(gloss.outputs["BSDF"], gs2r.inputs["Shader"])
+    gbw = n("ShaderNodeRGBToBW", (-320, -250))
+    ng.links.new(gs2r.outputs["Color"], gbw.inputs["Color"])
+    gsmooth = n("ShaderNodeMapRange", (-140, -290))
+    gsmooth.interpolation_type = "SMOOTHSTEP"
+    gsmooth.clamp = True
+    gsmooth.inputs[1].default_value = 0.48
+    gsmooth.inputs[2].default_value = 0.52
+    ng.links.new(gbw.outputs["Val"], gsmooth.inputs[0])
+
+    spec_scale = n("ShaderNodeMath", (40, -250))
+    spec_scale.operation = "MULTIPLY"
+    ng.links.new(gsmooth.outputs[0], spec_scale.inputs[0])
+    ng.links.new(gi.outputs["Spec Strength"], spec_scale.inputs[1])
+
+    spec_mix = n("ShaderNodeMix", (260, -80))
+    spec_mix.data_type = "RGBA"
+    spec_mix.blend_type = "SCREEN"
+    ng.links.new(spec_scale.outputs[0], spec_mix.inputs[0])
+    ng.links.new(tone_mix.outputs[2], spec_mix.inputs[6])
+    spec_mix.inputs[7].default_value = (1.0, 1.0, 1.0, 1.0)
+
+    # 4. Rim light on grazing angles (weighted toward lit side)
+    lw = n("ShaderNodeLayerWeight", (-320, -450))
+    lw.inputs["Blend"].default_value = 0.45
+    rim_step = n("ShaderNodeMapRange", (-140, -450))
+    rim_step.interpolation_type = "SMOOTHSTEP"
+    rim_step.clamp = True
+    rim_step.inputs[1].default_value = 0.64
+    rim_step.inputs[2].default_value = 0.68
+    ng.links.new(lw.outputs["Facing"], rim_step.inputs[0])
+
+    rim_lit = n("ShaderNodeMath", (40, -420))
+    rim_lit.operation = "MULTIPLY"
+    ng.links.new(rim_step.outputs[0], rim_lit.inputs[0])
+    ng.links.new(ramp.outputs["Color"], rim_lit.inputs[1])
+
+    rim_scale = n("ShaderNodeMath", (200, -420))
+    rim_scale.operation = "MULTIPLY"
+    ng.links.new(rim_lit.outputs[0], rim_scale.inputs[0])
+    ng.links.new(gi.outputs["Rim Strength"], rim_scale.inputs[1])
+
+    rim_mix = n("ShaderNodeMix", (390, 0))
+    rim_mix.data_type = "RGBA"
+    rim_mix.blend_type = "SCREEN"
+    ng.links.new(rim_scale.outputs[0], rim_mix.inputs[0])
+    ng.links.new(spec_mix.outputs[2], rim_mix.inputs[6])
+    rim_mix.inputs[7].default_value = (0.95, 0.98, 1.0, 1.0)
+
+    em = n("ShaderNodeEmission", (520, 0))
+    ng.links.new(rim_mix.outputs[2], em.inputs["Color"])
+    ng.links.new(em.outputs["Emission"], go.inputs["Shader"])
+    return ng
+
+
+def get_or_create_toon_material(mat_name, base_hex=None, shadow_hex=None, rim=0.3, spec=0.15):
+    """Create or update a mat_toon_* material wired to shared NG_ToonBase."""
+    ng = ensure_toon_node_group()
+    if mat_name in PALETTE and base_hex is None:
+        base_hex, shadow_hex, rim, spec = PALETTE[mat_name]
+    base_hex = base_hex or "#CCCCCC"
+    shadow_hex = shadow_hex or "#556688"
+
+    mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(mat_name)
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (300, 0)
+    grp = nt.nodes.new("ShaderNodeGroup")
+    grp.name = "mat_toon_base"
+    grp.node_tree = ng
+    grp.location = (0, 0)
+
+    grp.inputs["Base Color"].default_value = hex_to_linear(base_hex)
+    grp.inputs["Shadow Tint"].default_value = hex_to_linear(shadow_hex)
+    grp.inputs["Rim Strength"].default_value = rim
+    grp.inputs["Spec Strength"].default_value = spec
+
+    nt.links.new(grp.outputs["Shader"], out.inputs["Surface"])
+    mat.diffuse_color = hex_to_linear(base_hex)
+    return mat
+
+
+def get_or_create_outline_material():
+    """Global inverted-hull outline material (never casts shadows onto inner mesh)."""
+    mat = bpy.data.materials.get(MAT_OUTLINE) or bpy.data.materials.new(MAT_OUTLINE)
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    em = nt.nodes.new("ShaderNodeEmission")
+    tr = nt.nodes.new("ShaderNodeBsdfTransparent")
+    mx = nt.nodes.new("ShaderNodeMixShader")
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    lp = nt.nodes.new("ShaderNodeLightPath")
+    hide_hull = nt.nodes.new("ShaderNodeMath")
+    hide_hull.operation = "MAXIMUM"
+
+    em.inputs["Color"].default_value = srgb_to_linear(GLOBAL_OUTLINE_COLOR)
+    nt.links.new(geo.outputs["Backfacing"], hide_hull.inputs[0])
+    nt.links.new(lp.outputs["Is Shadow Ray"], hide_hull.inputs[1])
+    nt.links.new(hide_hull.outputs[0], mx.inputs[0])
+    nt.links.new(em.outputs["Emission"], mx.inputs[1])
+    nt.links.new(tr.outputs["BSDF"], mx.inputs[2])
+    nt.links.new(mx.outputs["Shader"], out.inputs["Surface"])
+
+    mat.use_backface_culling = True
+    if hasattr(mat, "use_backface_culling_shadow"):
+        mat.use_backface_culling_shadow = True
+    if hasattr(mat, "use_transparent_shadow"):
+        mat.use_transparent_shadow = True
+    mat.surface_render_method = "DITHERED"
+    mat.diffuse_color = srgb_to_linear(GLOBAL_OUTLINE_COLOR)
+    return mat
+
+
+def apply_global_outline(ob, multiplier=1.0):
+    """Attach inverted-hull outline modifier using ONE global thickness setting."""
+    omat = get_or_create_outline_material()
+    if ob.data.materials.find(MAT_OUTLINE) < 0:
+        ob.data.materials.append(omat)
+    slot_idx = ob.data.materials.find(MAT_OUTLINE)
+
+    md = ob.modifiers.get(MOD_OUTLINE) or ob.modifiers.new(MOD_OUTLINE, "SOLIDIFY")
+    md.thickness = GLOBAL_OUTLINE_CM * multiplier
+    md.offset = 1.0
+    md.use_flip_normals = True
+    md.use_rim = False
+    md.use_quality_normals = True
+    md.material_offset = slot_idx
+    return md
+
+
+def rig_lighting_standard(scene=None):
+    """Create consistent anime look-dev lighting rig for G1/G2/G3 asset checks."""
+    from mathutils import Vector
+    sc = scene or bpy.context.scene
+    col = bpy.data.collections.get("Rig_Lighting")
+    if col is None:
+        col = bpy.data.collections.new("Rig_Lighting")
+        sc.collection.children.link(col)
+
+    # World ambient slate so unlit undersides stay tinted, not pure black
+    world = sc.world or bpy.data.worlds.new("World_Beyblade")
+    sc.world = world
+    if world.node_tree:
+        bg = next((n for n in world.node_tree.nodes if n.type == "BACKGROUND"), None)
+        if bg:
+            bg.inputs["Color"].default_value = hex_to_linear("#1A2240")
+            bg.inputs["Strength"].default_value = 0.85
+
+    def ensure_sun(name, light_from, energy, color_hex):
+        ob = bpy.data.objects.get(name)
+        if ob is None:
+            ldata = bpy.data.lights.new(name, "SUN")
+            ob = bpy.data.objects.new(name, ldata)
+            col.objects.link(ob)
+        direction = (-Vector(light_from)).normalized()
+        ob.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        ob.data.energy = energy
+        ob.data.color = hex_to_linear(color_hex)[:3]
+        ob.data.angle = math.radians(1.5)  # crisp anime shadow edge
+        return ob
+
+    key = ensure_sun("Rig_Key_Sun", (0.55, -0.75, 0.90), 3.4, "#FFF8EB")
+    rim = ensure_sun("Rig_Rim_Sun", (-0.65, 0.90, 0.45), 2.0, "#CBE7FF")
+    fill = ensure_sun("Rig_Fill_Sun", (-0.80, -0.45, 0.40), 0.75, "#92B4FF")
+    return key, rim, fill
