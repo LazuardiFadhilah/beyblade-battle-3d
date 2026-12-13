@@ -5,13 +5,14 @@ Key improvements over v1:
 - True anime shot variety: wide arena, tight hero close-up on Dragoon/Dranzer, locked clash cam.
 - Punchy physics: wind-up, fast dash, 3-4 frame HITSTOP freeze on impact, exponential snap recoil.
 """
+import argparse
 import json
 import math
 import os
 import sys
 import bpy
 from bpy_extras import anim_utils
-from mathutils import Euler, Vector
+from mathutils import Euler, Matrix, Vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -79,6 +80,7 @@ def link_arena_and_blades(sc):
         wob_ob.parent = root_ob
         spin_ob.parent = wob_ob
 
+        inst_map = {}
         for fn, part_cap in PARTS:
             fpath = os.path.join(ROOT, "10_blades", blade_name, fn)
             cname = f"Asset_{cap}_{part_cap}"
@@ -91,8 +93,9 @@ def link_arena_and_blades(sc):
                     inst.instance_collection = c
                     inst.parent = spin_ob
                     sc.collection.objects.link(inst)
+                    inst_map[part_cap] = inst
 
-        rigs[blade_name] = {"root": root_ob, "wobble": wob_ob, "spin": spin_ob}
+        rigs[blade_name] = {"root": root_ob, "wobble": wob_ob, "spin": spin_ob, "parts": inst_map}
     return rigs
 
 
@@ -267,114 +270,140 @@ def eval_shot05(f):
     return p1, p2, 0.0, 0.0, wob1, wob2, 1.80 * sr_m, 1.80 * sr_m, cam_loc, mid, 36.0, None, None
 
 
+DRANZER_BURST_PARTS = {
+    # part: (pivot_z, half_h, target_xy, peak_z_extra, rot_vel_xyz, rest_rot_xyz)
+    "BitChip":    (2.55, 0.25, (-6.2,  8.6), 13.5, (0.34, 0.28, 0.55), (3.02, 0.15, 1.1)),
+    "AttackRing": (2.15, 0.45, (-12.0, -4.2), 9.2, (0.24, -0.30, 0.42), (0.88, -0.35, 2.3)),
+    "WeightDisk": (1.70, 0.22, (-9.8,  4.8),  6.4, (0.16, 0.14, 0.48), (0.12, 0.18, 0.7)),
+    "SpinGear":   (1.35, 0.35, ( 4.4, 10.5),  8.5, (-0.28, 0.26, 0.50), (1.35, 0.45, 1.9)),
+    "BladeBase":  (0.55, 0.48, (-4.5, -11.4), 4.6, (0.22, -0.20, 0.38), (1.28, -0.25, 0.4)),
+}
+
+
+def eval_burst_part_world(part_name, p0_world, rot0_euler, dt):
+    """Ballistic parabolic scatter + stadium dish bounce for a shattered Dranzer part."""
+    pivot_z, half_h, target_xy, peak_z, rvel, rest_rot = DRANZER_BURST_PARTS[part_name]
+    if dt <= 0:
+        return p0_world, rot0_euler
+    dur = 36.0  # settles within frames 46..82
+    u = min(1.0, dt / dur)
+    # Fast initial burst out, easing into dish landing
+    u_xy = 1.0 - (1.0 - u) ** 1.85
+    x = lerp(p0_world.x, target_xy[0], u_xy)
+    y = lerp(p0_world.y, target_xy[1], u_xy)
+    r = math.hypot(x, y)
+    z_floor = am.stadium_z(r) + half_h
+
+    # Parabolic flight + crisp secondary bounce at u in [0.58..0.88]
+    if u < 0.58:
+        ub = u / 0.58
+        z_arch = peak_z * 4.0 * ub * (1.0 - ub)
+        z = lerp(p0_world.z, z_floor, ub) + z_arch
+    elif u < 0.88:
+        ub = (u - 0.58) / 0.30
+        z = z_floor + (peak_z * 0.22) * math.sin(math.pi * ub)
+    else:
+        z = z_floor
+    z = max(z, z_floor)
+
+    if u < 0.88:
+        rx = rot0_euler.x + rvel[0] * dt
+        ry = rot0_euler.y + rvel[1] * dt
+        rz = rot0_euler.z + rvel[2] * dt
+    else:
+        us = smoothstep((u - 0.88) / 0.12)
+        rx = lerp(rot0_euler.x + rvel[0] * (dur * 0.88), rest_rot[0], us)
+        ry = lerp(rot0_euler.y + rvel[1] * (dur * 0.88), rest_rot[1], us)
+        rz = lerp(rot0_euler.z + rvel[2] * (dur * 0.88), rest_rot[2], us)
+
+    return Vector((x, y, z)), Euler((rx, ry, rz), "XYZ")
+
+
 def eval_shot06(f):
-    """Climax Charge -> Grid-Lock -> Explosive Knockback (1..85, 2.8s)."""
+    """Climax Charge -> Grid-Lock -> SHATTER BURST FINISH (1..85, 2.8s)."""
     if f < 26:
         u = (f - 1) / 24.0
         r1 = lerp(12.5, 2.36, u ** 1.7)
         r2 = lerp(12.5, 2.36, u ** 1.7)
         ang = lerp(-0.4, 0.35, u)
         sr_m = 1.1
-        z_rec = 0.0
     elif f <= 44:
-        # Tense grid-lock struggle with micro vibration
         u = (f - 26) / 18.0
         vib = 0.14 * math.sin(f * 2.4)
         r1 = 2.36 + vib
         r2 = 2.36 - vib
         ang = 0.35 + 0.12 * u
         sr_m = 0.55
-        z_rec = 0.08 * abs(math.sin(f * 1.7))
-    elif f <= 48:
-        # 4-frame HITSTOP at climax break
-        r1, r2, ang, sr_m, z_rec = 2.36, 2.42, 0.47, 0.08, 0.18
+    elif f <= 47:
+        # 3-frame HITSTOP at climax shatter
+        r1, r2, ang, sr_m = 2.36, 2.38, 0.47, 0.08
     else:
-        u = snap_out((f - 48) / 37.0)
-        r1 = lerp(2.36, 2.8, u)
-        r2 = lerp(2.42, 13.6, u)
-        ang = 0.47 + 0.55 * u
+        u = snap_out((f - 47) / 38.0)
+        r1 = lerp(2.36, 1.85, u)
+        r2 = 2.38
+        ang = 0.47 + 0.35 * u
         sr_m = 1.0
-        z_rec = 0.65 * math.sin(math.pi * min(1.0, u * 1.6)) if u < 0.62 else 0.0
 
     p1 = (r1 * math.cos(ang), r1 * math.sin(ang))
     p2 = (r2 * math.cos(ang + math.pi), r2 * math.sin(ang + math.pi))
-    p1, p2 = enforce_blade_separation(p1, p2)
+    if f < 46:
+        p1, p2 = enforce_blade_separation(p1, p2)
 
-    wob_a = 0.10 if 26 <= f <= 62 else 0.035
+    wob_a = 0.10 if 26 <= f <= 47 else 0.025
     wob1 = (wob_a * 0.6 * math.sin(f * 0.32), wob_a * 0.6 * math.cos(f * 0.29))
-    wob2 = (wob_a * math.cos(f * 0.36), wob_a * math.sin(f * 0.33))
+    wob2 = (wob_a * math.cos(f * 0.36), wob_a * math.sin(f * 0.33)) if f < 45 else (0.0, 0.0)
 
-    # Steady push-in during gridlock, then pull back slightly for knockback
-    if f <= 48:
-        u = (f - 1) / 47.0
-        cam_dist = lerp(28.0, 21.0, smoothstep(u))
-        cam_z = lerp(12.5, 9.4, smoothstep(u))
+    # Pull out cleanly at f45..85 so ALL 5 flying shattered parts + Dragoon stay framed!
+    if f <= 46:
+        u = (f - 1) / 45.0
+        cam_dist = lerp(28.0, 21.5, smoothstep(u))
+        cam_z = lerp(12.5, 9.6, smoothstep(u))
         lens = lerp(38.0, 48.0, smoothstep(u))
     else:
-        u = snap_out((f - 48) / 37.0)
-        cam_dist = lerp(21.0, 31.0, u)
-        cam_z = lerp(9.4, 14.0, u)
-        lens = lerp(48.0, 36.0, u)
+        u = snap_out((f - 46) / 39.0)
+        cam_dist = lerp(21.5, 36.5, u)
+        cam_z = lerp(9.6, 19.5, u)
+        lens = lerp(48.0, 32.0, u)
 
     sx = sz = 0.0
-    if 45 <= f <= 56:
-        dec = 1.0 - (f - 45) / 11.0
-        sx = 0.75 * dec * math.sin(f * 3.1)
-        sz = 0.60 * dec * math.cos(f * 3.6)
+    if 45 <= f <= 58:
+        dec = 1.0 - (f - 45) / 13.0
+        sx = 0.90 * dec * math.sin(f * 3.1)
+        sz = 0.70 * dec * math.cos(f * 3.6)
 
-    cam_loc = Vector((sx, -cam_dist, cam_z + sz))
-    mid = Vector(((p1[0] + p2[0]) * 0.5 + sx * 0.3, (p1[1] + p2[1]) * 0.5, 2.1 + sz * 0.3))
-    return p1, p2, 0.0, z_rec, wob1, wob2, 1.8 * sr_m, 1.8 * sr_m, cam_loc, mid, lens, None, None
+    cam_loc = Vector((sx - 2.0, -cam_dist, cam_z + sz))
+    mid = Vector((sx * 0.3 - 2.2, 0.5, 2.2 + sz * 0.3))
+    sr2 = 1.8 * sr_m if f < 45 else 0.0
+    return p1, p2, 0.0, 0.0, wob1, wob2, 1.8 * sr_m, sr2, cam_loc, mid, lens, None, None
 
 
 def eval_shot07(f):
-    """Dranzer Spin-Out Close-Up (1..65, 2.2s): tight 48mm on Dranzer wobbling, slowing, toppling."""
-    p1 = (1.4, -1.2)
-    a2 = 0.35 + 0.55 * smoothstep(min(1.0, (f - 1) / 40.0))
-    p2 = (13.4 * math.cos(a2), 13.4 * math.sin(a2))
-
+    """Scattered Wreckage Slow-Pan (1..65, 2.2s): dramatic drift over Dranzer's 5 broken parts."""
+    t = (f - 1) / 64.0
+    p1 = (1.5 * math.cos(t * 2.0), 1.5 * math.sin(t * 2.0))
+    p2 = (0.0, 0.0)
     wob1 = (0.015 * math.sin(f * 0.25), 0.015 * math.cos(f * 0.25))
-    if f <= 34:
-        u = (f - 1) / 33.0
-        amp2 = lerp(0.10, 0.38, u ** 1.2)
-        wob2 = (amp2 * math.sin(f * 0.62), amp2 * math.cos(f * 0.62))
-        topple = None
-        zl2 = 0.15 * amp2
-        sr2 = 1.1 * (1.0 - 0.78 * u)
-    elif f <= 50:
-        u = smoothstep((f - 34) / 16.0)
-        wob2 = (0.0, 0.0)
-        tilt = lerp(0.36, 1.18, u)
-        topple = Euler((tilt, 0.2 * u, 0.0), "XYZ")
-        zl2 = 1.65 * math.sin(tilt)
-        sr2 = 0.24 * (1.0 - u)
-    else:
-        wob2 = (0.0, 0.0)
-        tilt = 1.18
-        topple = Euler((tilt, 0.2, 0.0), "XYZ")
-        zl2 = 1.65 * math.sin(tilt)
-        sr2 = 0.0
+    wob2 = (0.0, 0.0)
 
-    # Tight steady close-up on Dranzer
-    cam_loc = Vector((p2[0] - 9.0, p2[1] - 14.5, 10.5))
-    target = Vector((p2[0], p2[1], am.stadium_z(13.4) + 1.0))
-    return p1, p2, 0.0, zl2, wob1, wob2, 1.55, sr2, cam_loc, target, 48.0, None, topple
+    # Slow dramatic pan across the scattered pieces on the left/center dish
+    cam_loc = Vector((lerp(-1.5, -5.5, smoothstep(t)), lerp(-27.0, -24.0, smoothstep(t)), lerp(14.5, 11.8, smoothstep(t))))
+    target = Vector((lerp(-5.0, -7.2, smoothstep(t)), lerp(0.5, 1.8, smoothstep(t)), 2.0))
+    return p1, p2, 0.0, 0.0, wob1, wob2, 1.60, 0.0, cam_loc, target, 38.0, None, None
 
 
 def eval_shot08(f):
-    """Hero Finish (1..60, 2.0s): low-angle 44mm push-in on victorious Dragoon spinning center."""
+    """Hero Finish (1..60, 2.0s): low-angle 44mm push-in on victorious Dragoon + wreckage in BG."""
     t = (f - 1) / 59.0
     p1 = (1.1 * math.cos(t * 2.0), 1.1 * math.sin(t * 2.0))
-    p2 = (12.6, 4.5)
+    p2 = (0.0, 0.0)
     wob1 = (0.012 * math.sin(f * 0.25), 0.012 * math.cos(f * 0.25))
     wob2 = (0.0, 0.0)
-    topple2 = Euler((1.18, 0.2, 0.0), "XYZ")
 
     cam_dist = lerp(22.0, 17.5, smoothstep(t))
     cam_z = lerp(9.2, 7.6, smoothstep(t))
     cam_loc = Vector((-4.5, -cam_dist, cam_z))
     target = Vector((p1[0], p1[1], am.stadium_z(1.1) + 1.35))
-    return p1, p2, 0.0, 1.5, wob1, wob2, 1.65, 0.0, cam_loc, target, 44.0, None, topple2
+    return p1, p2, 0.0, 0.0, wob1, wob2, 1.65, 0.0, cam_loc, target, 44.0, None, None
 
 
 SHOT_SPECS = [
@@ -410,6 +439,8 @@ def build_shot(shot_id, filename, f_start, f_end, eval_fn):
     spin1 = 0.0
     spin2 = 0.0
     prev_rot1 = prev_rot2 = prev_crot = None
+    burst_origin = {}  # part -> (center_world_at_hit, rot_euler_at_hit)
+    prev_part_rot = {}
 
     for f in range(f_start, f_end + 1):
         p1, p2, z1_ex, z2_ex, wob1, wob2, sr1, sr2, cam_loc, target, lens, top1, top2 = eval_fn(f)
@@ -431,18 +462,62 @@ def build_shot(shot_id, filename, f_start, f_end, eval_fn):
         rigs["dragoon"]["spin"].rotation_euler = (0.0, 0.0, spin1)
         rigs["dragoon"]["spin"].keyframe_insert("rotation_euler", frame=f)
 
-        loc2, rot2 = align_root_to_bowl(p2[0], p2[1], z2_ex, extra_tilt_euler=top2)
-        if prev_rot2 is not None:
-            rot2.make_compatible(prev_rot2)
-        prev_rot2 = rot2.copy()
-        rigs["dranzer"]["root"].location = loc2
-        rigs["dranzer"]["root"].rotation_euler = rot2
+        # Freeze Dranzer root/wobble/spin during burst (shot06 f>=45) or wreckage (shot07/shot08)
+        if shot_id in ("shot07", "shot08"):
+            rigs["dranzer"]["root"].location = (0.0, 0.0, 0.0)
+            rigs["dranzer"]["root"].rotation_euler = (0.0, 0.0, 0.0)
+            rigs["dranzer"]["wobble"].rotation_euler = (0.0, 0.0, 0.0)
+            rigs["dranzer"]["spin"].rotation_euler = (0.0, 0.0, 0.0)
+        elif not (shot_id == "shot06" and f >= 45):
+            loc2, rot2 = align_root_to_bowl(p2[0], p2[1], z2_ex, extra_tilt_euler=top2)
+            if prev_rot2 is not None:
+                rot2.make_compatible(prev_rot2)
+            prev_rot2 = rot2.copy()
+            rigs["dranzer"]["root"].location = loc2
+            rigs["dranzer"]["root"].rotation_euler = rot2
+            rigs["dranzer"]["wobble"].rotation_euler = (wob2[0], wob2[1], 0.0)
+            rigs["dranzer"]["spin"].rotation_euler = (0.0, 0.0, spin2)
+
         rigs["dranzer"]["root"].keyframe_insert("location", frame=f)
         rigs["dranzer"]["root"].keyframe_insert("rotation_euler", frame=f)
-        rigs["dranzer"]["wobble"].rotation_euler = (wob2[0], wob2[1], 0.0)
         rigs["dranzer"]["wobble"].keyframe_insert("rotation_euler", frame=f)
-        rigs["dranzer"]["spin"].rotation_euler = (0.0, 0.0, spin2)
         rigs["dranzer"]["spin"].keyframe_insert("rotation_euler", frame=f)
+
+        bpy.context.view_layer.update()
+
+        # Keyframe individual Dranzer parts for Burst Finish & Wreckage
+        m_spin_inv = rigs["dranzer"]["spin"].matrix_world.inverted()
+        for part_name, inst_ob in rigs["dranzer"]["parts"].items():
+            pivot_z, half_h, target_xy, _pk, _rv, rest_rot = DRANZER_BURST_PARTS[part_name]
+            if shot_id == "shot06" and f >= 45:
+                if part_name not in burst_origin:
+                    m_spin = rigs["dranzer"]["spin"].matrix_world
+                    c0 = m_spin @ Vector((0.0, 0.0, pivot_z))
+                    r0 = m_spin.to_3x3().to_euler()
+                    burst_origin[part_name] = (c0, r0)
+                c0, r0 = burst_origin[part_name]
+                cw, rw = eval_burst_part_world(part_name, c0, r0, f - 45)
+                if part_name in prev_part_rot:
+                    rw.make_compatible(prev_part_rot[part_name])
+                prev_part_rot[part_name] = rw.copy()
+                m_w = Matrix.Translation(cw) @ rw.to_matrix().to_4x4() @ Matrix.Translation((0.0, 0.0, -pivot_z))
+                m_loc = m_spin_inv @ m_w
+                loc_p, rot_p_q, _ = m_loc.decompose()
+                inst_ob.location = loc_p
+                inst_ob.rotation_euler = rot_p_q.to_euler()
+            elif shot_id in ("shot07", "shot08"):
+                z_rest = am.stadium_z(math.hypot(*target_xy)) + half_h
+                cw = Vector((target_xy[0], target_xy[1], z_rest))
+                rw = Euler(rest_rot, "XYZ")
+                m_w = Matrix.Translation(cw) @ rw.to_matrix().to_4x4() @ Matrix.Translation((0.0, 0.0, -pivot_z))
+                loc_p, rot_p_q, _ = m_w.decompose()
+                inst_ob.location = loc_p
+                inst_ob.rotation_euler = rot_p_q.to_euler()
+            else:
+                inst_ob.location = (0.0, 0.0, 0.0)
+                inst_ob.rotation_euler = (0.0, 0.0, 0.0)
+            inst_ob.keyframe_insert("location", frame=f)
+            inst_ob.keyframe_insert("rotation_euler", frame=f)
 
         # Keep camera clear of stadium rim (auto-lift z if too low for rim clearance)
         r_cam = math.hypot(cam_loc.x, cam_loc.y)
@@ -468,10 +543,18 @@ def build_shot(shot_id, filename, f_start, f_end, eval_fn):
 
 
 def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", nargs="*", default=None)
+    args = ap.parse_args(argv)
+    only = set(args.only) if args.only else None
+
     paths = []
     for sid, fn, fs, fe, ev in SHOT_SPECS:
+        if only and sid not in only:
+            continue
         paths.append(build_shot(sid, fn, fs, fe, ev))
-    print("@@JSON@@ " + json.dumps({"ok": True, "shots": len(paths), "total_frames": sum(x[3] for x in SHOT_SPECS)}))
+    print("@@JSON@@ " + json.dumps({"ok": True, "shots": len(paths)}))
 
 
 if __name__ == "__main__":

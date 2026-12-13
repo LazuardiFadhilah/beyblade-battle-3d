@@ -48,6 +48,21 @@ SAMPLE_SPECS = [
     ("shot06", 46),
 ]
 
+BURST_SAMPLE_SPECS = [
+    ("shot06", 45),
+    ("shot06", 52),
+    ("shot06", 68),
+    ("shot07", 30),
+]
+
+PART_PIVOTS = {
+    "BitChip": 2.55,
+    "AttackRing": 2.15,
+    "WeightDisk": 1.70,
+    "SpinGear": 1.35,
+    "BladeBase": 0.55,
+}
+
 
 def prepare_clean_scene(sc):
     """Hide rigid 3D VFX meshes, disable raw B&W compositor, enable smooth EEVEE motion blur."""
@@ -101,6 +116,17 @@ def collect_frame_meta(sc, sid, local_f, global_f):
         ndc_m = world_to_camera_view(sc, cam, mid_w)
         clash_mid = [round(ndc_m.x * 1080.0, 2), round((1.0 - ndc_m.y) * 1920.0, 2)]
 
+    parts_2d = {}
+    if sid in ("shot06", "shot07", "shot08"):
+        for pname, pz in PART_PIVOTS.items():
+            ob = bpy.data.objects.get(f"Dranzer_{pname}_Inst")
+            if ob is not None:
+                pw = ob.matrix_world @ Vector((0.0, 0.0, pz))
+                ndc_p = world_to_camera_view(sc, cam, pw)
+                px, py = ndc_p.x * 1080.0, (1.0 - ndc_p.y) * 1920.0
+                vis = (ndc_p.z > 0.5) and (-120 <= px <= 1200) and (-120 <= py <= 2040)
+                parts_2d[pname] = [round(px, 2), round(py, 2), bool(vis)]
+
     return {
         "global_frame": global_f,
         "shot_id": sid,
@@ -108,18 +134,20 @@ def collect_frame_meta(sc, sid, local_f, global_f):
         "dragoon": d_pt,
         "dranzer": r_pt,
         "clash_xy": clash_mid,
+        "dranzer_parts": parts_2d,
     }
 
 
-def run_sample():
-    out_dir = os.path.join(ROOT, "50_render", "v2_clean_sample")
+def run_sample(specs=None, sub_dir="v2_clean_sample"):
+    specs = specs or SAMPLE_SPECS
+    out_dir = os.path.join(ROOT, "50_render", sub_dir)
     os.makedirs(out_dir, exist_ok=True)
     meta = []
     t0 = time.perf_counter()
 
     # For sample mode, also export 8-frame trail history before each target frame
     shot_map = {s[0]: s[1] for s in SHOTS_V2}
-    for idx, (sid, fnum) in enumerate(SAMPLE_SPECS):
+    for idx, (sid, fnum) in enumerate(specs):
         bpy.ops.wm.open_mainfile(filepath=os.path.join(ROOT, "40_shots", "v2", shot_map[sid]))
         sc = bpy.context.scene
         prepare_clean_scene(sc)
@@ -148,21 +176,38 @@ def run_sample():
 
     elapsed = time.perf_counter() - t0
     print("@@JSON@@ " + json.dumps({
-        "ok": True, "samples": len(SAMPLE_SPECS),
-        "avg_sec": round(elapsed / len(SAMPLE_SPECS), 2),
-        "est_full_min": round((elapsed / len(SAMPLE_SPECS)) * 540.0 / 60.0, 2),
+        "ok": True, "samples": len(specs),
+        "avg_sec": round(elapsed / len(specs), 2),
+        "est_full_min": round((elapsed / len(specs)) * 540.0 / 60.0, 2),
         "meta": meta_path,
     }))
 
 
-def run_full():
+def run_full(shots_filter=None):
     out_dir = os.path.join(ROOT, "50_render", "frames_v2_clean")
     os.makedirs(out_dir, exist_ok=True)
+    meta_path = os.path.join(ROOT, "50_render", "v2_clean_meta.json")
+
+    existing_by_gf = {}
+    if shots_filter and os.path.exists(meta_path):
+        with open(meta_path) as fp:
+            for item in json.load(fp):
+                existing_by_gf[item["global_frame"]] = item
+
     meta = []
     global_idx = 1
+    rendered_count = 0
     t0 = time.perf_counter()
 
     for sid, fn, fs, fe in SHOTS_V2:
+        if shots_filter and sid not in shots_filter:
+            for f in range(fs, fe + 1):
+                if global_idx not in existing_by_gf:
+                    raise RuntimeError(f"Missing existing metadata for global_frame={global_idx} ({sid})")
+                meta.append(existing_by_gf[global_idx])
+                global_idx += 1
+            continue
+
         bpy.ops.wm.open_mainfile(filepath=os.path.join(ROOT, "40_shots", "v2", fn))
         sc = bpy.context.scene
         prepare_clean_scene(sc)
@@ -173,14 +218,15 @@ def run_full():
             sc.render.filepath = os.path.join(out_dir, f"frame_{global_idx:04d}.png")
             bpy.ops.render.render(write_still=True)
             global_idx += 1
+            rendered_count += 1
 
-    meta_path = os.path.join(ROOT, "50_render", "v2_clean_meta.json")
     with open(meta_path, "w") as fp:
         json.dump(meta, fp)
 
     print("@@JSON@@ " + json.dumps({
         "ok": True,
-        "total_frames": global_idx - 1,
+        "rendered_frames": rendered_count,
+        "total_frames": len(meta),
         "elapsed_min": round((time.perf_counter() - t0) / 60.0, 2),
         "meta": meta_path,
     }))
@@ -189,12 +235,15 @@ def run_full():
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["sample", "full"], default="sample")
+    ap.add_argument("--mode", choices=["sample", "burst_sample", "full"], default="sample")
+    ap.add_argument("--shots", nargs="*", default=None)
     args = ap.parse_args(argv)
     if args.mode == "sample":
         run_sample()
+    elif args.mode == "burst_sample":
+        run_sample(BURST_SAMPLE_SPECS, "v2_burst_sample")
     else:
-        run_full()
+        run_full(set(args.shots) if args.shots else None)
 
 
 if __name__ == "__main__":

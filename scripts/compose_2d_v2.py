@@ -31,7 +31,7 @@ CLASH_EVENTS = {
     "shot03": [],
     "shot04": [(24, 20, 1.05, True)],
     "shot05": [(22, 14, 0.95, True), (50, 14, 1.00, True)],
-    "shot06": [(26, 16, 0.80, False), (45, 28, 1.45, True)],
+    "shot06": [(26, 16, 0.80, False), (45, 36, 1.85, True)],
     "shot07": [],
     "shot08": [],
 }
@@ -250,9 +250,9 @@ def compose_frame(base_path, out_path, fm, trail_d, trail_r):
     spin_r = 1.0
     if sid == "shot01" and lf < 18:
         spin_d = spin_r = 0.0
-    elif sid == "shot07":
-        spin_r = max(0.0, 1.0 - lf / 34.0)
-    elif sid == "shot08":
+    elif sid == "shot06" and lf >= 45:
+        spin_r = 0.0
+    elif sid in ("shot07", "shot08"):
         spin_r = 0.0
 
     # 2. 2D Catmull-Rom motion trails + spin arcs
@@ -290,6 +290,33 @@ def compose_frame(base_path, out_path, fm, trail_d, trail_r):
                 ca_shift = int(7 * (1.0 - dt * 0.35))
             if dt <= 4 and do_impact_bw:
                 zoom_punch = 1.0 + 0.045 * (1.0 - dt / 4.0) * power
+
+    # 3c. Flying shatter embers from each burst part (shot06 f46..68) + wreckage crackles (shot07)
+    parts_2d = fm.get("dranzer_parts") or {}
+    if sid == "shot06" and 46 <= lf <= 68 and parts_2d:
+        rng_p = random.Random(gf * 17)
+        fade_p = 1.0 - (lf - 46) / 23.0
+        for pname, pxy in parts_2d.items():
+            if not pxy[2]:
+                continue
+            for _ in range(4):
+                ang = rng_p.uniform(0.0, 2.0 * math.pi)
+                ln = rng_p.uniform(18.0, 48.0) * fade_p
+                x0, y0 = pxy[0], pxy[1]
+                x1, y1 = x0 + math.cos(ang) * ln, y0 + math.sin(ang) * ln
+                glow_draw.line([(x0, y0), (x1, y1)], fill=(255, 145, 45, int(210 * fade_p)), width=5)
+                core_draw.line([(x0, y0), (x1, y1)], fill=(255, 250, 220, int(235 * fade_p)), width=2)
+    elif sid == "shot07" and parts_2d:
+        # Subtle residual electric crackle flickering on broken parts
+        for p_idx, pname in enumerate(("AttackRing", "WeightDisk", "BladeBase")):
+            pxy = parts_2d.get(pname)
+            if pxy and pxy[2] and ((lf + p_idx * 9) % 19) in (0, 1, 2):
+                rng_e = random.Random(lf * 13 + p_idx)
+                pts = [(pxy[0], pxy[1])]
+                for s in range(3):
+                    pts.append((pts[-1][0] + rng_e.uniform(-28, 28), pts[-1][1] + rng_e.uniform(-22, 18)))
+                glow_draw.line(pts, fill=(100, 235, 255, 210), width=5)
+                core_draw.line(pts, fill=(255, 255, 255, 240), width=2)
 
     # Optional Sakuga 1-frame B&W punch under the glow/sparks
     if is_impact_now:
@@ -334,9 +361,9 @@ def compose_frame(base_path, out_path, fm, trail_d, trail_r):
     comp.save(out_path, "PNG")
 
 
-def run_sample():
-    in_dir = os.path.join(ROOT, "50_render", "v2_clean_sample")
-    out_dir = os.path.join(ROOT, "50_render", "v2_comp_sample")
+def run_sample(sub_in="v2_clean_sample", sub_out="v2_comp_sample", sheet_name="v2_comp_sample_sheet.png", tile="3x2"):
+    in_dir = os.path.join(ROOT, "50_render", sub_in)
+    out_dir = os.path.join(ROOT, "50_render", sub_out)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(in_dir, "sample_meta.json")) as fp:
         meta = json.load(fp)
@@ -346,15 +373,15 @@ def run_sample():
         out_png = os.path.join(out_dir, f"comp_{idx:02d}.png")
         compose_frame(in_png, out_png, fm, fm["trail_dragoon"], fm["trail_dranzer"])
 
-    sheet = os.path.join(ROOT, "50_render", "v2_comp_sample_sheet.png")
+    sheet = os.path.join(ROOT, "50_render", sheet_name)
     subprocess.run([
         "ffmpeg", "-y", "-i", os.path.join(out_dir, "comp_%02d.png"),
-        "-filter_complex", "scale=540:960,tile=3x2", "-update", "1", "-frames:v", "1", sheet
+        "-filter_complex", f"scale=540:960,tile={tile}", "-update", "1", "-frames:v", "1", sheet
     ], check=True)
     print("@@JSON@@ " + json.dumps({"ok": True, "sheet": sheet}))
 
 
-def run_full():
+def run_full(min_global=1, audio_wav=None, out_prefix="beyblade_battle_v4"):
     in_dir = os.path.join(ROOT, "50_render", "frames_v2_clean")
     out_dir = os.path.join(ROOT, "50_render", "frames_v2_comp")
     os.makedirs(out_dir, exist_ok=True)
@@ -364,6 +391,7 @@ def run_full():
     t0 = time.perf_counter()
     trail_d, trail_r = [], []
     prev_sid = None
+    rendered = 0
 
     for fm in meta:
         sid = fm["shot_id"]
@@ -378,15 +406,17 @@ def run_full():
             trail_r.pop(0)
 
         gf = fm["global_frame"]
+        if gf < min_global:
+            continue
         in_png = os.path.join(in_dir, f"frame_{gf:04d}.png")
         out_png = os.path.join(out_dir, f"frame_{gf:04d}.png")
         compose_frame(in_png, out_png, fm, trail_d, trail_r)
+        rendered += 1
 
-    sfx_wav = os.path.join(ROOT, "50_render", "sfx_v2.wav")
-    mp4_master = os.path.join(ROOT, "50_render", "beyblade_battle_v2_comp.mp4")
-    mp4_discord = os.path.join(ROOT, "50_render", "beyblade_battle_v2_comp_discord.mp4")
+    sfx_wav = audio_wav or os.path.join(ROOT, "50_render", "audio_v4.wav")
+    mp4_master = os.path.join(ROOT, "50_render", f"{out_prefix}.mp4")
+    mp4_discord = os.path.join(ROOT, "50_render", f"{out_prefix}_discord.mp4")
 
-    # ffmpeg post pass: subtle Screen bloom + crisp vignette + AAC audio mux
     vf_bloom = (
         "split[orig][b];"
         "[b]eq=brightness=-0.12:contrast=1.35,gblur=sigma=18[gl];"
@@ -399,21 +429,23 @@ def run_full():
         "-i", sfx_wav,
         "-vf", vf_bloom,
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
-        "-c:a", "aac", "-b:a", "192k", "-shortest",
+        "-c:a", "aac", "-b:a", "256k", "-shortest",
         "-movflags", "+faststart", mp4_master,
     ], check=True)
 
     subprocess.run([
         "ffmpeg", "-y", "-i", mp4_master,
         "-vf", "scale=540:960",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24",
-        "-c:a", "aac", "-b:a", "128k",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23",
+        "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart", mp4_discord,
     ], check=True)
 
+    subprocess.run(["cp", mp4_master, os.path.expanduser(f"~/Downloads/{out_prefix}.mp4")], check=True)
+
     print("@@JSON@@ " + json.dumps({
         "ok": True,
-        "frames": len(meta),
+        "composited_frames": rendered,
         "elapsed_sec": round(time.perf_counter() - t0, 2),
         "mp4_master": mp4_master,
         "mp4_discord": mp4_discord,
@@ -422,12 +454,17 @@ def run_full():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=["sample", "full"], default="sample")
+    ap.add_argument("--mode", choices=["sample", "burst_sample", "full"], default="sample")
+    ap.add_argument("--min-global", type=int, default=1)
+    ap.add_argument("--audio-wav", default=None)
+    ap.add_argument("--out-prefix", default="beyblade_battle_v4")
     args = ap.parse_args()
     if args.mode == "sample":
         run_sample()
+    elif args.mode == "burst_sample":
+        run_sample("v2_burst_sample", "v2_burst_comp_sample", "v2_burst_sample_sheet.png", "2x2")
     else:
-        run_full()
+        run_full(min_global=args.min_global, audio_wav=args.audio_wav, out_prefix=args.out_prefix)
 
 
 if __name__ == "__main__":
