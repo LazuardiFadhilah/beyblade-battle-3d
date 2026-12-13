@@ -11,6 +11,7 @@ __pycache__/
 50_render/frames_v6_comp/*.png
 50_render/frames_v7_clean/*.png
 50_render/frames_v7_comp/*.png
+50_render/frames_v8_comp/*.png
 50_render/v2_preview_frames/*.png
 50_render/v2_clean_sample/
 50_render/v2_comp_sample/
@@ -21,6 +22,7 @@ __pycache__/
 50_render/v6_sample/
 50_render/v7_clean_sample/
 50_render/v7_comp_sample/
+50_render/v8_comp_sample/
 50_render/v2_clean_meta.json
 50_render/v7_clean_meta.json
 50_render/audio_assets/
