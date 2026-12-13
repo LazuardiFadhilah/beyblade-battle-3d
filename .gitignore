@@ -8,6 +8,7 @@ __pycache__/
 50_render/frames_v2_clean/*.png
 50_render/frames_v2_comp/*.png
 50_render/frames_v5_comp/*.png
+50_render/frames_v6_comp/*.png
 50_render/v2_preview_frames/*.png
 50_render/v2_clean_sample/
 50_render/v2_comp_sample/
@@ -15,8 +16,10 @@ __pycache__/
 50_render/v2_burst_comp_sample/
 50_render/v5_comp_sample/
 50_render/v5_burst_sample/
+50_render/v6_sample/
 50_render/v2_clean_meta.json
 50_render/audio_assets/
+50_render/vo_jp/
 50_render/*.wav
 !50_render/frames/.gitkeep
 10_blades/*/turntable_frames/*.png
