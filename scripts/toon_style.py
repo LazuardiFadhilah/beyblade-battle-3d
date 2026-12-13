@@ -51,7 +51,7 @@ PALETTE = {
     "mat_toon_silver_warm":    ("#A4AEB8", "#565E73", 0.35, 0.58),
     # Shared & Arena
     "mat_toon_dark_ink":       ("#141624", "#2B2D47", 0.10, 0.00),
-    "mat_toon_arena_dish":     ("#1E2436", "#424E73", 0.08, 0.00),
+    "mat_toon_arena_dish":     ("#424654", "#5F6578", 0.08, 0.00),
     "mat_toon_arena_rim":      ("#D4DCEB", "#6A78A3", 0.15, 0.05),
     "mat_toon_arena_mark":     ("#4CE0FF", "#3A6FA8", 0.20, 0.00),
     "mat_toon_arena_blue":     ("#1E6BFF", "#4F5D9E", 0.20, 0.05),

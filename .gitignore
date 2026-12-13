@@ -6,3 +6,4 @@ __pycache__/
 50_render/frames/*.png
 !50_render/frames/.gitkeep
 10_blades/*/turntable_frames/*.png
+40_shots/blocking_previews/*_f*.png
